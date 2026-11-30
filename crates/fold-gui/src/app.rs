@@ -60,6 +60,7 @@ enum PaletteAction {
     ExportBestPdb,
     ExportMsmBundle,
     ExportMsmDiagnostics,
+    ExportMsmTptFlux,
     ToggleAbout,
 }
 
@@ -162,6 +163,13 @@ const PALETTE_COMMANDS: &[PaletteCommand] = &[
         hotkey: "",
         keywords: "export msm diagnostics implied timescales its chapman kolmogorov ck json csv",
         action: PaletteAction::ExportMsmDiagnostics,
+    },
+    PaletteCommand {
+        label: "Export MSM TPT Reactive Flux & Dominant Pathways (JSON/CSV)",
+        category: "Export",
+        hotkey: "",
+        keywords: "export msm tpt transition path theory reactive flux mfpt pathways json csv",
+        action: PaletteAction::ExportMsmTptFlux,
     },
     PaletteCommand {
         label: "Toggle About BeoFold Dialog",
@@ -1631,6 +1639,10 @@ impl BeoFoldGuiApp {
             PaletteAction::ExportMsmDiagnostics => {
                 self.active_tab = WorkspaceTab::MsmFreeEnergyFlux;
                 self.msm_tab.export_active_diagnostics();
+            }
+            PaletteAction::ExportMsmTptFlux => {
+                self.active_tab = WorkspaceTab::MsmFreeEnergyFlux;
+                self.msm_tab.export_active_tpt_flux();
             }
             PaletteAction::ToggleAbout => {
                 self.show_about = !self.show_about;

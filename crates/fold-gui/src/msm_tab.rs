@@ -22,9 +22,10 @@ use egui::{
 };
 use fold_msm::{
     cluster_conformations_kmedoids, compute_2d_pmf_grid, compute_pairwise_rmsd_matrix,
-    estimate_reversible_msm, export_msm_bundle, export_msm_diagnostics, extract_pmf_iso_contours,
+    compute_tpt_flux_analysis, estimate_reversible_msm, export_msm_bundle,
+    export_msm_diagnostics, export_tpt_flux_report, extract_pmf_iso_contours,
     extract_project_frames, ConformationalFrame, MicrostateClustering, PmfGrid2D,
-    ReversibleMsmModel,
+    ReversibleMsmModel, TptFluxAnalysis,
 };
 use fold_physics::{compute_ca_rmsd, ProteinTopology};
 use fold_proto::ProjectManifest;
@@ -42,6 +43,7 @@ pub struct ComputedMsmBundle {
     pub clustering: MicrostateClustering,
     pub msm: ReversibleMsmModel,
     pub pmf_grid: PmfGrid2D,
+    pub tpt: TptFluxAnalysis,
 }
 
 #[derive(Debug, Default)]
@@ -230,6 +232,32 @@ impl MsmLandscapeTab {
                         "Exported SVG, JSON, CSVs & {} macrostate PDBs to {}",
                         art.macrostate_pdb_paths.len(),
                         out.display()
+                    ));
+                }
+                Err(e) => {
+                    self.status_note = Some(format!("Export error: {}", e));
+                }
+            },
+            Err(msg) => self.status_note = Some(msg),
+        }
+    }
+
+    pub(crate) fn export_active_tpt_flux(&mut self) {
+        let Some(ref bundle) = self.active_bundle else {
+            self.status_note = Some(
+                "No active MSM computed yet. Run 'Compute MSM from Live Studio' first.".to_string(),
+            );
+            return;
+        };
+        match non_empty_trimmed_path(&self.export_bundle_dir) {
+            Ok(out) => match export_tpt_flux_report(&out, &bundle.msm, 8) {
+                Ok((_, _, tpt)) => {
+                    self.status_note = Some(format!(
+                        "Exported TPT JSON/CSV to {} (MFPT U->F={:.2} ps, k_fold={:.2e} /ps, {} paths)",
+                        out.display(),
+                        tpt.mfpt_unfolded_to_folded_ps,
+                        tpt.folding_rate_per_ps,
+                        tpt.dominant_pathways.len()
                     ));
                 }
                 Err(e) => {
@@ -618,6 +646,15 @@ impl MsmLandscapeTab {
                             {
                                 self.export_active_diagnostics();
                             }
+                            if ui
+                                .button("Export TPT")
+                                .on_hover_text(
+                                    "Export Transition Path Theory (TPT) reactive flux, MFPTs & dominant pathways as JSON & CSV.",
+                                )
+                                .clicked()
+                            {
+                                self.export_active_tpt_flux();
+                            }
                         });
                     }
 
@@ -783,6 +820,40 @@ impl MsmLandscapeTab {
                                 idx + 2,
                                 lam
                             )));
+                        }
+
+                        ui.separator();
+                        ui.heading("TPT Reactive Flux & MFPT");
+                        ui.label(
+                            RichText::new(format!(
+                                "MFPT (U->F): {:.2} ps | MFPT (F->U): {:.2} ps\nk_fold: {:.2e} /ps | k_unfold: {:.2e} /ps\nFlux F_AB: {:.2e} (Kirchhoff res: {:.1e})",
+                                bundle.tpt.mfpt_unfolded_to_folded_ps,
+                                bundle.tpt.mfpt_folded_to_unfolded_ps,
+                                bundle.tpt.folding_rate_per_ps,
+                                bundle.tpt.unfolding_rate_per_ps,
+                                bundle.tpt.total_reactive_flux,
+                                bundle.tpt.max_intermediate_flux_residual
+                            ))
+                            .monospace()
+                            .size(10.5),
+                        );
+                        for path in bundle.tpt.dominant_pathways.iter().take(3) {
+                            let chain: Vec<String> = path
+                                .microstate_path
+                                .iter()
+                                .map(|s| format!("S{s}"))
+                                .collect();
+                            ui.label(
+                                RichText::new(format!(
+                                    "  #{} ({:.1}% flux): {}",
+                                    path.rank,
+                                    path.flux_fraction * 100.0,
+                                    chain.join("->")
+                                ))
+                                .monospace()
+                                .size(10.5)
+                                .color(Color32::from_rgb(52, 211, 153)),
+                            );
                         }
                     } else {
                         ui.heading("3D Macrostate Conformation Inspector");
@@ -1314,6 +1385,7 @@ fn build_msm_from_live_frames(
     .map_err(|e| e.to_string())?;
 
     let pmf_grid = compute_2d_pmf_grid(&frames, &clustering, &msm, 40, 40);
+    let tpt = compute_tpt_flux_analysis(&msm, 8);
     let manifest = ProjectManifest {
         project_id: 1,
         name: topology.name.clone(),
@@ -1342,6 +1414,7 @@ fn build_msm_from_live_frames(
         clustering,
         msm,
         pmf_grid,
+        tpt,
     })
 }
 
@@ -1383,6 +1456,7 @@ fn build_msm_from_redb_vault(
     .map_err(|e| e.to_string())?;
 
     let pmf_grid = compute_2d_pmf_grid(&frames, &clustering, &msm, 40, 40);
+    let tpt = compute_tpt_flux_analysis(&msm, 8);
 
     Ok(ComputedMsmBundle {
         source_label: format!("Vault {} ({} frames)", vault_dir.display(), frames.len()),
@@ -1392,6 +1466,7 @@ fn build_msm_from_redb_vault(
         clustering,
         msm,
         pmf_grid,
+        tpt,
     })
 }
 
@@ -1467,5 +1542,12 @@ mod tests {
             let _ = tab.render(c, &live, &mut vault_dir, &tx);
         });
         assert!(!out.shapes.is_empty());
+
+        let tmp = std::env::temp_dir().join(format!("beofold_gui_tpt_{}", std::process::id()));
+        tab.export_bundle_dir = tmp.display().to_string();
+        tab.export_active_tpt_flux();
+        assert!(tmp.join("tpt_flux.json").exists());
+        assert!(tmp.join("tpt_pathways.csv").exists());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

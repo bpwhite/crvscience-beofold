@@ -18,7 +18,7 @@
 use clap::{Parser, Subcommand};
 use fold_msm::{
     cluster_conformations_kmedoids, compute_pairwise_rmsd_matrix, estimate_reversible_msm,
-    export_msm_bundle, export_msm_diagnostics, extract_project_frames,
+    export_msm_bundle, export_msm_diagnostics, export_tpt_flux_report, extract_project_frames,
 };
 use fold_physics::{
     initialize_clone_checkpoint, minimize_steric_clashes, run_generation_chunk, ChaCha8Rng,
@@ -235,6 +235,7 @@ fn run_analysis_pipeline(
     let exported = export_msm_bundle(out_dir, &manifest, &topology, &frames, &clustering, &msm)?;
     let (diag_json, diag_csv, diag) =
         export_msm_diagnostics(out_dir, &frames, &clustering, &msm, 4, max_temp)?;
+    let (tpt_json, tpt_csv, tpt) = export_tpt_flux_report(out_dir, &msm, 8)?;
     println!("-------------------------------------------------------------------------");
     println!(" Exported MSM Landscape & Structural Bundle:");
     println!("   JSON Report      : {}", exported.json_report_path.display());
@@ -249,6 +250,14 @@ fn run_analysis_pipeline(
         diag.markovian_pass
     );
     println!("   ITS/CK CSV       : {}", diag_csv.display());
+    println!(
+        "   TPT Flux JSON    : {} (MFPT U->F={:.2} ps, F->U={:.2} ps, k_fold={:.3e} /ps)",
+        tpt_json.display(),
+        tpt.mfpt_unfolded_to_folded_ps,
+        tpt.mfpt_folded_to_unfolded_ps,
+        tpt.folding_rate_per_ps
+    );
+    println!("   TPT Pathways CSV : {}", tpt_csv.display());
     for pdb in &exported.macrostate_pdb_paths {
         println!("   Macrostate PDB   : {}", pdb.display());
     }

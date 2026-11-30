@@ -18,6 +18,7 @@
 pub mod clustering;
 pub mod diagnostics;
 pub mod landscape;
+pub mod tpt;
 pub mod transition;
 
 pub use clustering::{
@@ -32,6 +33,10 @@ pub use diagnostics::{
 pub use landscape::{
     compute_2d_pmf_grid, export_msm_bundle, extract_pmf_iso_contours, ExportedMsmArtifacts,
     PmfContourLevel, PmfGrid2D,
+};
+pub use tpt::{
+    compute_tpt_flux_analysis, export_tpt_flux_report, format_tpt_flux_json,
+    format_tpt_pathways_csv, TptFluxAnalysis, TptPathway,
 };
 pub use transition::{
     cyclic_jacobi_symmetric_eigen, estimate_reversible_msm, estimate_reversible_msm_with_max_temp,
