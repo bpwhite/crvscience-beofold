@@ -17,8 +17,9 @@
 
 use clap::{Parser, Subcommand};
 use fold_msm::{
-    cluster_conformations_kmedoids, compute_pairwise_rmsd_matrix, estimate_reversible_msm,
-    export_msm_bundle, export_msm_diagnostics, export_tpt_flux_report, extract_project_frames,
+    cluster_conformations_kmedoids, compute_pairwise_rmsd_matrix, compute_vamp2_and_spectral_gap,
+    estimate_reversible_msm, export_macrostate_structural_audit, export_msm_bundle,
+    export_msm_diagnostics, export_tpt_flux_report, extract_project_frames,
 };
 use fold_physics::{
     initialize_clone_checkpoint, minimize_steric_clashes, run_generation_chunk, ChaCha8Rng,
@@ -236,6 +237,9 @@ fn run_analysis_pipeline(
     let (diag_json, diag_csv, diag) =
         export_msm_diagnostics(out_dir, &frames, &clustering, &msm, 4, max_temp)?;
     let (tpt_json, tpt_csv, tpt) = export_tpt_flux_report(out_dir, &msm, 8)?;
+    let (struct_json, struct_csv, struct_audit) =
+        export_macrostate_structural_audit(out_dir, &manifest, &topology, &frames, &clustering, &msm)?;
+    let (vamp2_top3, vamp2_all, spectral_gap) = compute_vamp2_and_spectral_gap(&msm.eigenvalues);
     println!("-------------------------------------------------------------------------");
     println!(" Exported MSM Landscape & Structural Bundle:");
     println!("   JSON Report      : {}", exported.json_report_path.display());
@@ -243,10 +247,13 @@ fn run_analysis_pipeline(
     println!("   2D PMF Grid CSV  : {}", exported.pmf_grid_csv_path.display());
     println!("   Landscape SVG    : {}", exported.svg_landscape_path.display());
     println!(
-        "   ITS/CK JSON      : {} (CK max_err={:.4}, RMSE={:.4}, pass={})",
+        "   ITS/CK JSON      : {} (CK max_err={:.4}, RMSE={:.4}, VAMP-2(3)={:.3}/{:.3}, gap={:.4}, pass={})",
         diag_json.display(),
         diag.ck_max_abs_error,
         diag.ck_rmse,
+        vamp2_top3,
+        vamp2_all,
+        spectral_gap,
         diag.markovian_pass
     );
     println!("   ITS/CK CSV       : {}", diag_csv.display());
@@ -258,6 +265,15 @@ fn run_analysis_pipeline(
         tpt.folding_rate_per_ps
     );
     println!("   TPT Pathways CSV : {}", tpt_csv.display());
+    println!(
+        "   Struct Audit JSON: {} (mean Q={:.3}, H={:.1}% / E={:.1}% / C={:.1}%)",
+        struct_json.display(),
+        struct_audit.ensemble_mean_q_native,
+        struct_audit.ensemble_mean_helix_pct,
+        struct_audit.ensemble_mean_sheet_pct,
+        struct_audit.ensemble_mean_coil_pct
+    );
+    println!("   Struct Audit CSV : {}", struct_csv.display());
     for pdb in &exported.macrostate_pdb_paths {
         println!("   Macrostate PDB   : {}", pdb.display());
     }

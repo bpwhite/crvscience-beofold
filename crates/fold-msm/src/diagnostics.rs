@@ -21,7 +21,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-/// Implied relaxation timescales (`ITS`) evaluated at lag `k * base_lag`.
+/// Implied relaxation timescales (`ITS`), VAMP-2 variational score, and spectral gap at lag `k * base_lag`.
 #[derive(Debug, Clone)]
 pub struct ImpliedTimescalePoint {
     pub lag_multiplier_k: u32,
@@ -30,8 +30,28 @@ pub struct ImpliedTimescalePoint {
     pub active_microstates: usize,
     pub total_transitions: u64,
     pub detailed_balance_max_error: f64,
+    pub vamp2_score_top3: f64,
+    pub vamp2_score_all: f64,
+    pub spectral_gap: f64,
     pub eigenvalues: Vec<f64>,
     pub implied_timescales_ps: Vec<f64>,
+}
+
+/// Computes `(vamp2_top3, vamp2_all, spectral_gap)` from descending reversible MSM eigenvalues.
+pub fn compute_vamp2_and_spectral_gap(eigenvalues: &[f64]) -> (f64, f64, f64) {
+    if eigenvalues.is_empty() {
+        return (0.0, 0.0, 0.0);
+    }
+    let vamp2_top3: f64 = eigenvalues.iter().take(3).map(|&l| l * l).sum();
+    let vamp2_all: f64 = eigenvalues.iter().map(|&l| l * l).sum();
+    let spectral_gap = if eigenvalues.len() >= 3 {
+        (eigenvalues[1] - eigenvalues[2]).max(0.0)
+    } else if eigenvalues.len() == 2 {
+        (eigenvalues[0] - eigenvalues[1]).max(0.0)
+    } else {
+        0.0
+    };
+    (vamp2_top3, vamp2_all, spectral_gap)
 }
 
 /// Single entry of the Prinz et al. (2011) Chapman-Kolmogorov macrostate test:
@@ -50,13 +70,16 @@ pub struct ChapmanKolmogorovEntry {
     pub abs_error: f64,
 }
 
-/// Combined Implied-Timescale (`ITS`) and Chapman-Kolmogorov (`CK`) diagnostic digest.
+/// Combined Implied-Timescale (`ITS`), VAMP-2, and Chapman-Kolmogorov (`CK`) diagnostic digest.
 #[derive(Debug, Clone)]
 pub struct MsmDiagnosticDigest {
     pub base_lag_generations: u32,
     pub base_lag_time_ps: f64,
     pub num_microstates: usize,
     pub num_macrostates: usize,
+    pub base_vamp2_top3: f64,
+    pub base_vamp2_all: f64,
+    pub base_spectral_gap: f64,
     pub implied_timescales: Vec<ImpliedTimescalePoint>,
     pub chapman_kolmogorov: Vec<ChapmanKolmogorovEntry>,
     pub ck_max_abs_error: f64,
@@ -245,6 +268,8 @@ pub fn compute_msm_diagnostics(
         let lag_ps_k = base_msm.lag_time_ps * (k as f64);
 
         if k == 1 {
+            let (vamp2_top3, vamp2_all, spectral_gap) =
+                compute_vamp2_and_spectral_gap(&base_msm.eigenvalues);
             implied_timescales.push(ImpliedTimescalePoint {
                 lag_multiplier_k: 1,
                 lag_generations: base_msm.lag_generations,
@@ -252,6 +277,9 @@ pub fn compute_msm_diagnostics(
                 active_microstates: base_msm.num_microstates,
                 total_transitions: base_msm.total_transitions,
                 detailed_balance_max_error: base_msm.detailed_balance_max_error,
+                vamp2_score_top3: vamp2_top3,
+                vamp2_score_all: vamp2_all,
+                spectral_gap,
                 eigenvalues: base_msm.eigenvalues.clone(),
                 implied_timescales_ps: base_msm.implied_timescales_ps.clone(),
             });
@@ -264,6 +292,8 @@ pub fn compute_msm_diagnostics(
             m_req,
             max_temperature_kelvin,
         ) {
+            let (vamp2_top3, vamp2_all, spectral_gap) =
+                compute_vamp2_and_spectral_gap(&msm_k.eigenvalues);
             implied_timescales.push(ImpliedTimescalePoint {
                 lag_multiplier_k: k,
                 lag_generations: msm_k.lag_generations,
@@ -271,6 +301,9 @@ pub fn compute_msm_diagnostics(
                 active_microstates: msm_k.num_microstates,
                 total_transitions: msm_k.total_transitions,
                 detailed_balance_max_error: msm_k.detailed_balance_max_error,
+                vamp2_score_top3: vamp2_top3,
+                vamp2_score_all: vamp2_all,
+                spectral_gap,
                 eigenvalues: msm_k.eigenvalues,
                 implied_timescales_ps: msm_k.implied_timescales_ps,
             });
@@ -325,11 +358,17 @@ pub fn compute_msm_diagnostics(
         base_msm.detailed_balance_max_error < 1.0e-6
     };
 
+    let (base_vamp2_top3, base_vamp2_all, base_spectral_gap) =
+        compute_vamp2_and_spectral_gap(&base_msm.eigenvalues);
+
     MsmDiagnosticDigest {
         base_lag_generations: base_msm.lag_generations,
         base_lag_time_ps: base_msm.lag_time_ps,
         num_microstates: base_msm.num_microstates,
         num_macrostates: base_msm.macrostates.len(),
+        base_vamp2_top3,
+        base_vamp2_all,
+        base_spectral_gap,
         implied_timescales,
         chapman_kolmogorov,
         ck_max_abs_error: max_abs_err,
@@ -347,6 +386,9 @@ pub fn format_msm_diagnostics_json(digest: &MsmDiagnosticDigest) -> String {
     let _ = writeln!(out, "  \"base_lag_time_ps\": {:.6},", digest.base_lag_time_ps);
     let _ = writeln!(out, "  \"num_microstates\": {},", digest.num_microstates);
     let _ = writeln!(out, "  \"num_macrostates\": {},", digest.num_macrostates);
+    let _ = writeln!(out, "  \"base_vamp2_top3\": {:.6},", digest.base_vamp2_top3);
+    let _ = writeln!(out, "  \"base_vamp2_all\": {:.6},", digest.base_vamp2_all);
+    let _ = writeln!(out, "  \"base_spectral_gap\": {:.6},", digest.base_spectral_gap);
     let _ = writeln!(out, "  \"ck_max_abs_error\": {:.6},", digest.ck_max_abs_error);
     let _ = writeln!(out, "  \"ck_rmse\": {:.6},", digest.ck_rmse);
     let _ = writeln!(out, "  \"markovian_pass\": {},", digest.markovian_pass);
@@ -363,13 +405,16 @@ pub fn format_msm_diagnostics_json(digest: &MsmDiagnosticDigest) -> String {
             .collect();
         let _ = writeln!(
             out,
-            "    {{\"lag_multiplier_k\": {}, \"lag_generations\": {}, \"lag_time_ps\": {:.6}, \"active_microstates\": {}, \"total_transitions\": {}, \"detailed_balance_max_error\": {:.6e}, \"eigenvalues\": [{}], \"implied_timescales_ps\": [{}]}}{}",
+            "    {{\"lag_multiplier_k\": {}, \"lag_generations\": {}, \"lag_time_ps\": {:.6}, \"active_microstates\": {}, \"total_transitions\": {}, \"detailed_balance_max_error\": {:.6e}, \"vamp2_score_top3\": {:.6}, \"vamp2_score_all\": {:.6}, \"spectral_gap\": {:.6}, \"eigenvalues\": [{}], \"implied_timescales_ps\": [{}]}}{}",
             pt.lag_multiplier_k,
             pt.lag_generations,
             pt.lag_time_ps,
             pt.active_microstates,
             pt.total_transitions,
             pt.detailed_balance_max_error,
+            pt.vamp2_score_top3,
+            pt.vamp2_score_all,
+            pt.spectral_gap,
             evals.join(", "),
             its.join(", "),
             comma
@@ -406,14 +451,14 @@ pub fn format_msm_diagnostics_json(digest: &MsmDiagnosticDigest) -> String {
 pub fn format_msm_diagnostics_csv(digest: &MsmDiagnosticDigest) -> String {
     let mut out = String::with_capacity(1024);
     out.push_str(
-        "section,lag_multiplier_k,lag_generations,lag_time_ps,mode_or_from,to_macro,predicted_or_its_ps,observed_or_lambda,abs_error_or_db_err,active_microstates,total_transitions\n",
+        "section,lag_multiplier_k,lag_generations,lag_time_ps,mode_or_from,to_macro,predicted_or_its_ps,observed_or_lambda,abs_error_or_db_err,active_microstates,total_transitions,vamp2_top3,spectral_gap\n",
     );
     for pt in &digest.implied_timescales {
         for (mode_idx, &its_ps) in pt.implied_timescales_ps.iter().enumerate() {
             let lambda = pt.eigenvalues.get(mode_idx + 1).copied().unwrap_or(0.0);
             let _ = writeln!(
                 out,
-                "ITS,{},{},{:.6},mode_{},-,{:.6},{:.6},{:.6e},{},{}",
+                "ITS,{},{},{:.6},mode_{},-,{:.6},{:.6},{:.6e},{},{},{:.6},{:.6}",
                 pt.lag_multiplier_k,
                 pt.lag_generations,
                 pt.lag_time_ps,
@@ -422,14 +467,16 @@ pub fn format_msm_diagnostics_csv(digest: &MsmDiagnosticDigest) -> String {
                 lambda,
                 pt.detailed_balance_max_error,
                 pt.active_microstates,
-                pt.total_transitions
+                pt.total_transitions,
+                pt.vamp2_score_top3,
+                pt.spectral_gap
             );
         }
     }
     for row in &digest.chapman_kolmogorov {
         let _ = writeln!(
             out,
-            "CK,{},{},{:.6},M{}({}),M{}({}),{:.6},{:.6},{:.6},{},-",
+            "CK,{},{},{:.6},M{}({}),M{}({}),{:.6},{:.6},{:.6},{},-,-,-",
             row.lag_multiplier_k,
             row.lag_generations,
             row.lag_time_ps,
@@ -529,16 +576,20 @@ mod tests {
 
         assert!(!digest.implied_timescales.is_empty());
         assert!(!digest.chapman_kolmogorov.is_empty());
+        assert!(digest.base_vamp2_top3 >= 1.0 && digest.base_vamp2_all >= digest.base_vamp2_top3);
+        assert!(digest.base_spectral_gap >= 0.0 && digest.base_spectral_gap <= 1.0);
         assert!(digest.ck_rmse.is_finite() && digest.ck_rmse >= 0.0);
         assert!(digest.ck_max_abs_error.is_finite() && digest.ck_max_abs_error <= 1.0);
 
         let json_txt = fs::read_to_string(&json_path).expect("read msm_diagnostics.json");
         assert!(json_txt.contains("\"schema_version\": \"beofold-msm-diagnostics/v1\""));
+        assert!(json_txt.contains("\"base_vamp2_top3\":"));
         assert!(json_txt.contains("\"implied_timescales\": ["));
         assert!(json_txt.contains("\"chapman_kolmogorov\": ["));
 
         let csv_txt = fs::read_to_string(&csv_path).expect("read msm_diagnostics.csv");
         assert!(csv_txt.starts_with("section,lag_multiplier_k,lag_generations,lag_time_ps,"));
+        assert!(csv_txt.contains("vamp2_top3,spectral_gap"));
         assert!(csv_txt.contains("\nITS,"));
         assert!(csv_txt.contains("\nCK,"));
 

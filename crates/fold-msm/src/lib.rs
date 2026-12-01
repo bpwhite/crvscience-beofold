@@ -18,6 +18,7 @@
 pub mod clustering;
 pub mod diagnostics;
 pub mod landscape;
+pub mod structural;
 pub mod tpt;
 pub mod transition;
 
@@ -26,13 +27,19 @@ pub use clustering::{
     ConformationalFrame, MicrostateClustering, MsmError,
 };
 pub use diagnostics::{
-    compute_msm_diagnostics, export_msm_diagnostics, format_msm_diagnostics_csv,
-    format_msm_diagnostics_json, ChapmanKolmogorovEntry, ImpliedTimescalePoint,
-    MsmDiagnosticDigest,
+    compute_msm_diagnostics, compute_vamp2_and_spectral_gap, export_msm_diagnostics,
+    format_msm_diagnostics_csv, format_msm_diagnostics_json, ChapmanKolmogorovEntry,
+    ImpliedTimescalePoint, MsmDiagnosticDigest,
 };
 pub use landscape::{
     compute_2d_pmf_grid, export_msm_bundle, extract_pmf_iso_contours, ExportedMsmArtifacts,
     PmfContourLevel, PmfGrid2D,
+};
+pub use structural::{
+    classify_backbone_ss_fractions, compute_macrostate_structural_audit,
+    export_macrostate_structural_audit, format_structural_audit_csv,
+    format_structural_audit_json, BackboneSsClass, MacrostateStructuralMetrics,
+    MsmStructuralAudit,
 };
 pub use tpt::{
     compute_tpt_flux_analysis, export_tpt_flux_report, format_tpt_flux_json,

@@ -61,6 +61,7 @@ enum PaletteAction {
     ExportMsmBundle,
     ExportMsmDiagnostics,
     ExportMsmTptFlux,
+    ExportMsmStructuralAudit,
     ToggleAbout,
 }
 
@@ -170,6 +171,13 @@ const PALETTE_COMMANDS: &[PaletteCommand] = &[
         hotkey: "",
         keywords: "export msm tpt transition path theory reactive flux mfpt pathways json csv",
         action: PaletteAction::ExportMsmTptFlux,
+    },
+    PaletteCommand {
+        label: "Export Macrostate Native-Contact Q & Secondary-Structure Audit (JSON/CSV)",
+        category: "Export",
+        hotkey: "",
+        keywords: "export msm structural audit native contacts q helix sheet coil secondary structure json csv",
+        action: PaletteAction::ExportMsmStructuralAudit,
     },
     PaletteCommand {
         label: "Toggle About BeoFold Dialog",
@@ -1643,6 +1651,10 @@ impl BeoFoldGuiApp {
             PaletteAction::ExportMsmTptFlux => {
                 self.active_tab = WorkspaceTab::MsmFreeEnergyFlux;
                 self.msm_tab.export_active_tpt_flux();
+            }
+            PaletteAction::ExportMsmStructuralAudit => {
+                self.active_tab = WorkspaceTab::MsmFreeEnergyFlux;
+                self.msm_tab.export_active_structural_audit();
             }
             PaletteAction::ToggleAbout => {
                 self.show_about = !self.show_about;

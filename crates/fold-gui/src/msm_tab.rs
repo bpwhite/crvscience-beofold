@@ -21,11 +21,12 @@ use egui::{
     Vec2,
 };
 use fold_msm::{
-    cluster_conformations_kmedoids, compute_2d_pmf_grid, compute_pairwise_rmsd_matrix,
-    compute_tpt_flux_analysis, estimate_reversible_msm, export_msm_bundle,
+    cluster_conformations_kmedoids, compute_2d_pmf_grid, compute_macrostate_structural_audit,
+    compute_pairwise_rmsd_matrix, compute_tpt_flux_analysis, compute_vamp2_and_spectral_gap,
+    estimate_reversible_msm, export_macrostate_structural_audit, export_msm_bundle,
     export_msm_diagnostics, export_tpt_flux_report, extract_pmf_iso_contours,
-    extract_project_frames, ConformationalFrame, MicrostateClustering, PmfGrid2D,
-    ReversibleMsmModel, TptFluxAnalysis,
+    extract_project_frames, ConformationalFrame, MicrostateClustering, MsmStructuralAudit,
+    PmfGrid2D, ReversibleMsmModel, TptFluxAnalysis,
 };
 use fold_physics::{compute_ca_rmsd, ProteinTopology};
 use fold_proto::ProjectManifest;
@@ -44,6 +45,10 @@ pub struct ComputedMsmBundle {
     pub msm: ReversibleMsmModel,
     pub pmf_grid: PmfGrid2D,
     pub tpt: TptFluxAnalysis,
+    pub structural_audit: MsmStructuralAudit,
+    pub vamp2_top3: f64,
+    pub vamp2_all: f64,
+    pub spectral_gap: f64,
 }
 
 #[derive(Debug, Default)]
@@ -258,6 +263,40 @@ impl MsmLandscapeTab {
                         tpt.mfpt_unfolded_to_folded_ps,
                         tpt.folding_rate_per_ps,
                         tpt.dominant_pathways.len()
+                    ));
+                }
+                Err(e) => {
+                    self.status_note = Some(format!("Export error: {}", e));
+                }
+            },
+            Err(msg) => self.status_note = Some(msg),
+        }
+    }
+
+    pub(crate) fn export_active_structural_audit(&mut self) {
+        let Some(ref bundle) = self.active_bundle else {
+            self.status_note = Some(
+                "No active MSM computed yet. Run 'Compute MSM from Live Studio' first.".to_string(),
+            );
+            return;
+        };
+        match non_empty_trimmed_path(&self.export_bundle_dir) {
+            Ok(out) => match export_macrostate_structural_audit(
+                &out,
+                &bundle.manifest,
+                &bundle.topology,
+                &bundle.frames,
+                &bundle.clustering,
+                &bundle.msm,
+            ) {
+                Ok((_, _, audit)) => {
+                    self.status_note = Some(format!(
+                        "Exported Structural Audit JSON/CSV to {} (Q={:.3}, H={:.1}%/E={:.1}%/C={:.1}%)",
+                        out.display(),
+                        audit.ensemble_mean_q_native,
+                        audit.ensemble_mean_helix_pct,
+                        audit.ensemble_mean_sheet_pct,
+                        audit.ensemble_mean_coil_pct
                     ));
                 }
                 Err(e) => {
@@ -655,6 +694,15 @@ impl MsmLandscapeTab {
                             {
                                 self.export_active_tpt_flux();
                             }
+                            if ui
+                                .button("Export Q/SS")
+                                .on_hover_text(
+                                    "Export per-macrostate native-contact fraction (Q), Helix/Sheet/Coil %, and intra-macrostate RMSD as JSON & CSV.",
+                                )
+                                .clicked()
+                            {
+                                self.export_active_structural_audit();
+                            }
                         });
                     }
 
@@ -785,15 +833,42 @@ impl MsmLandscapeTab {
                         });
 
                         ui.separator();
-                        ui.heading("Implied Timescales & Reversibility");
+                        ui.heading("Implied Timescales & VAMP-2");
                         ui.label(
                             RichText::new(format!(
-                                "Transitions: {} | Detailed-balance err: {:.2e}",
-                                bundle.msm.total_transitions, bundle.msm.detailed_balance_max_error
+                                "Transitions: {} | DB err: {:.2e}\nVAMP-2(3): {:.3} / All: {:.3} | Gap: {:.4}",
+                                bundle.msm.total_transitions,
+                                bundle.msm.detailed_balance_max_error,
+                                bundle.vamp2_top3,
+                                bundle.vamp2_all,
+                                bundle.spectral_gap
                             ))
                             .monospace()
                             .size(11.0),
                         );
+                        if let Some(mac_s) = bundle
+                            .structural_audit
+                            .macrostates
+                            .iter()
+                            .find(|m| m.macro_id == macro_id)
+                        {
+                            ui.label(
+                                RichText::new(format!(
+                                    "M{} Q_native={:.3} [{:.2}..{:.2}] | intra-RMSD={:.2} A\nSS: Helix {:.1}% | Sheet {:.1}% | Coil {:.1}%",
+                                    mac_s.macro_id,
+                                    mac_s.mean_q_native,
+                                    mac_s.min_q_native,
+                                    mac_s.max_q_native,
+                                    mac_s.mean_intra_rmsd_ang,
+                                    mac_s.helix_pct,
+                                    mac_s.sheet_pct,
+                                    mac_s.coil_pct
+                                ))
+                                .monospace()
+                                .size(10.5)
+                                .color(Color32::from_rgb(167, 243, 208)),
+                            );
+                        }
                         ui.add_space(4.0);
 
                         let max_its = bundle
@@ -1386,6 +1461,7 @@ fn build_msm_from_live_frames(
 
     let pmf_grid = compute_2d_pmf_grid(&frames, &clustering, &msm, 40, 40);
     let tpt = compute_tpt_flux_analysis(&msm, 8);
+    let (vamp2_top3, vamp2_all, spectral_gap) = compute_vamp2_and_spectral_gap(&msm.eigenvalues);
     let manifest = ProjectManifest {
         project_id: 1,
         name: topology.name.clone(),
@@ -1401,6 +1477,8 @@ fn build_msm_from_live_frames(
         num_clones_per_run: 1,
         max_generations: 1,
     };
+    let structural_audit =
+        compute_macrostate_structural_audit(&manifest, &topology, &frames, &clustering, &msm);
 
     Ok(ComputedMsmBundle {
         source_label: if cold_only && frames.len() < total_raw {
@@ -1415,6 +1493,10 @@ fn build_msm_from_live_frames(
         msm,
         pmf_grid,
         tpt,
+        structural_audit,
+        vamp2_top3,
+        vamp2_all,
+        spectral_gap,
     })
 }
 
@@ -1457,6 +1539,9 @@ fn build_msm_from_redb_vault(
 
     let pmf_grid = compute_2d_pmf_grid(&frames, &clustering, &msm, 40, 40);
     let tpt = compute_tpt_flux_analysis(&msm, 8);
+    let (vamp2_top3, vamp2_all, spectral_gap) = compute_vamp2_and_spectral_gap(&msm.eigenvalues);
+    let structural_audit =
+        compute_macrostate_structural_audit(&manifest, &topo_arc, &frames, &clustering, &msm);
 
     Ok(ComputedMsmBundle {
         source_label: format!("Vault {} ({} frames)", vault_dir.display(), frames.len()),
@@ -1467,6 +1552,10 @@ fn build_msm_from_redb_vault(
         msm,
         pmf_grid,
         tpt,
+        structural_audit,
+        vamp2_top3,
+        vamp2_all,
+        spectral_gap,
     })
 }
 
@@ -1548,6 +1637,9 @@ mod tests {
         tab.export_active_tpt_flux();
         assert!(tmp.join("tpt_flux.json").exists());
         assert!(tmp.join("tpt_pathways.csv").exists());
+        tab.export_active_structural_audit();
+        assert!(tmp.join("structural_audit.json").exists());
+        assert!(tmp.join("structural_audit.csv").exists());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }
