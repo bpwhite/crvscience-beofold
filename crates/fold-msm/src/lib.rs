@@ -18,6 +18,7 @@
 pub mod clustering;
 pub mod diagnostics;
 pub mod landscape;
+pub mod rmsf;
 pub mod structural;
 pub mod tpt;
 pub mod transition;
@@ -34,6 +35,11 @@ pub use diagnostics::{
 pub use landscape::{
     compute_2d_pmf_grid, export_msm_bundle, extract_pmf_iso_contours, ExportedMsmArtifacts,
     PmfContourLevel, PmfGrid2D,
+};
+pub use rmsf::{
+    compute_per_residue_rmsf_audit, export_per_residue_rmsf_audit, format_rmsf_audit_csv,
+    format_rmsf_audit_json, horn_align_coords, rmsf_to_b_factor, MsmRmsfAudit,
+    ResidueFlexibilityProfile,
 };
 pub use structural::{
     classify_backbone_ss_fractions, compute_macrostate_structural_audit,

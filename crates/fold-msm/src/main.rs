@@ -19,7 +19,8 @@ use clap::{Parser, Subcommand};
 use fold_msm::{
     cluster_conformations_kmedoids, compute_pairwise_rmsd_matrix, compute_vamp2_and_spectral_gap,
     estimate_reversible_msm, export_macrostate_structural_audit, export_msm_bundle,
-    export_msm_diagnostics, export_tpt_flux_report, extract_project_frames,
+    export_msm_diagnostics, export_per_residue_rmsf_audit, export_tpt_flux_report,
+    extract_project_frames,
 };
 use fold_physics::{
     initialize_clone_checkpoint, minimize_steric_clashes, run_generation_chunk, ChaCha8Rng,
@@ -239,6 +240,8 @@ fn run_analysis_pipeline(
     let (tpt_json, tpt_csv, tpt) = export_tpt_flux_report(out_dir, &msm, 8)?;
     let (struct_json, struct_csv, struct_audit) =
         export_macrostate_structural_audit(out_dir, &manifest, &topology, &frames, &clustering, &msm)?;
+    let (rmsf_json, rmsf_csv, rmsf_audit) =
+        export_per_residue_rmsf_audit(out_dir, &manifest, &topology, &frames, &clustering, &msm)?;
     let (vamp2_top3, vamp2_all, spectral_gap) = compute_vamp2_and_spectral_gap(&msm.eigenvalues);
     println!("-------------------------------------------------------------------------");
     println!(" Exported MSM Landscape & Structural Bundle:");
@@ -274,6 +277,15 @@ fn run_analysis_pipeline(
         struct_audit.ensemble_mean_coil_pct
     );
     println!("   Struct Audit CSV : {}", struct_csv.display());
+    println!(
+        "   RMSF Audit JSON  : {} (mean RMSF={:.2} A, max={:.2} A [{}], core={} aa)",
+        rmsf_json.display(),
+        rmsf_audit.mean_rmsf_ang,
+        rmsf_audit.max_rmsf_ang,
+        rmsf_audit.most_flexible_residue,
+        rmsf_audit.folding_core_count
+    );
+    println!("   RMSF Audit CSV   : {}", rmsf_csv.display());
     for pdb in &exported.macrostate_pdb_paths {
         println!("   Macrostate PDB   : {}", pdb.display());
     }

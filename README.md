@@ -96,7 +96,8 @@ Generated deterministically by `cargo test -p fold-msm --test headless_validatio
 | `fold-msm` ITS & Chapman-Kolmogorov | Multi-lag Implied Timescales (`ITS`), `VAMP-2` variational kinetic scores, spectral gap, and macrostate Chapman-Kolmogorov (`CK`) diagnostic digest exported to `msm_diagnostics.json` & `msm_diagnostics.csv` via CLI (`fold-msm analyze` / `demo-analyze`) and GUI (`Export ITS/CK`) |
 | `fold-msm` TPT Reactive Flux & MFPT | Net reactive flux matrix, Kirchhoff intermediate conservation check, exact `MFPT(U->F)` / `MFPT(F->U)`, folding/unfolding rates (`k_fold`/`k_unfold`), and greedy widest-bottleneck dominant folding pathways exported to `tpt_flux.json` & `tpt_pathways.csv` (CLI, MSM Inspector, and `Ctrl+K`) |
 | `fold-msm` Native-Contact `Q` & Secondary Structure | Per-macrostate native C-alpha contact fraction (`Q`), backbone `(phi, psi)` Helix/Sheet/Coil `%`, and intra-macrostate C-alpha RMSD spread exported to `structural_audit.json` & `structural_audit.csv` (CLI, MSM Inspector `Export Q/SS`, and `Ctrl+K`) |
-| Workspace Release Test Suite | `57 passed; 0 failed` across all 7 workspace crates (`fold-gui` 16, `fold-msm` 9 + 3 validation, `fold-node` 1, `fold-physics` 17, `fold-proto` 6, `fold-storage` 2, `fold-sync` 3) with `0` non-test `.unwrap()` calls |
+| `fold-msm` Per-Residue RMSF & Folding-Core Audit | Horn-quaternion superimposed per-residue C-alpha RMSF (`Å`), Debye-Waller `B`-factors (`8*pi^2/3 * RMSF^2`), per-macrostate RMSF, and per-residue native-contact `Q_res` folding-core profiles exported to `rmsf_audit.json` & `rmsf_audit.csv` (CLI, MSM Inspector `Export RMSF`, and `Ctrl+K`) |
+| Workspace Release Test Suite | `59 passed; 0 failed` across all 7 workspace crates (`fold-gui` 16, `fold-msm` 11 + 3 validation, `fold-node` 1, `fold-physics` 17, `fold-proto` 6, `fold-storage` 2, `fold-sync` 3) with `0` non-test `.unwrap()` calls |
 
 ## Documentation & Guides
 

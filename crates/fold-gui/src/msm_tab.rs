@@ -22,11 +22,12 @@ use egui::{
 };
 use fold_msm::{
     cluster_conformations_kmedoids, compute_2d_pmf_grid, compute_macrostate_structural_audit,
-    compute_pairwise_rmsd_matrix, compute_tpt_flux_analysis, compute_vamp2_and_spectral_gap,
-    estimate_reversible_msm, export_macrostate_structural_audit, export_msm_bundle,
-    export_msm_diagnostics, export_tpt_flux_report, extract_pmf_iso_contours,
-    extract_project_frames, ConformationalFrame, MicrostateClustering, MsmStructuralAudit,
-    PmfGrid2D, ReversibleMsmModel, TptFluxAnalysis,
+    compute_pairwise_rmsd_matrix, compute_per_residue_rmsf_audit, compute_tpt_flux_analysis,
+    compute_vamp2_and_spectral_gap, estimate_reversible_msm, export_macrostate_structural_audit,
+    export_msm_bundle, export_msm_diagnostics, export_per_residue_rmsf_audit,
+    export_tpt_flux_report, extract_pmf_iso_contours, extract_project_frames, ConformationalFrame,
+    MicrostateClustering, MsmRmsfAudit, MsmStructuralAudit, PmfGrid2D, ReversibleMsmModel,
+    TptFluxAnalysis,
 };
 use fold_physics::{compute_ca_rmsd, ProteinTopology};
 use fold_proto::ProjectManifest;
@@ -46,6 +47,7 @@ pub struct ComputedMsmBundle {
     pub pmf_grid: PmfGrid2D,
     pub tpt: TptFluxAnalysis,
     pub structural_audit: MsmStructuralAudit,
+    pub rmsf_audit: MsmRmsfAudit,
     pub vamp2_top3: f64,
     pub vamp2_all: f64,
     pub spectral_gap: f64,
@@ -297,6 +299,40 @@ impl MsmLandscapeTab {
                         audit.ensemble_mean_helix_pct,
                         audit.ensemble_mean_sheet_pct,
                         audit.ensemble_mean_coil_pct
+                    ));
+                }
+                Err(e) => {
+                    self.status_note = Some(format!("Export error: {}", e));
+                }
+            },
+            Err(msg) => self.status_note = Some(msg),
+        }
+    }
+
+    pub(crate) fn export_active_rmsf_audit(&mut self) {
+        let Some(ref bundle) = self.active_bundle else {
+            self.status_note = Some(
+                "No active MSM computed yet. Run 'Compute MSM from Live Studio' first.".to_string(),
+            );
+            return;
+        };
+        match non_empty_trimmed_path(&self.export_bundle_dir) {
+            Ok(out) => match export_per_residue_rmsf_audit(
+                &out,
+                &bundle.manifest,
+                &bundle.topology,
+                &bundle.frames,
+                &bundle.clustering,
+                &bundle.msm,
+            ) {
+                Ok((_, _, audit)) => {
+                    self.status_note = Some(format!(
+                        "Exported RMSF & B-Factor Audit JSON/CSV to {} (mean={:.2} A, max={:.2} A [{}], core={} aa)",
+                        out.display(),
+                        audit.mean_rmsf_ang,
+                        audit.max_rmsf_ang,
+                        audit.most_flexible_residue,
+                        audit.folding_core_count
                     ));
                 }
                 Err(e) => {
@@ -703,6 +739,15 @@ impl MsmLandscapeTab {
                             {
                                 self.export_active_structural_audit();
                             }
+                            if ui
+                                .button("Export RMSF")
+                                .on_hover_text(
+                                    "Export per-residue C-alpha RMSF, Debye-Waller B-factors, and folding-core Q_res profile as JSON & CSV.",
+                                )
+                                .clicked()
+                            {
+                                self.export_active_rmsf_audit();
+                            }
                         });
                     }
 
@@ -867,6 +912,20 @@ impl MsmLandscapeTab {
                                 .monospace()
                                 .size(10.5)
                                 .color(Color32::from_rgb(167, 243, 208)),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "RMSF mean={:.2} A (B={:.1} A^2) | max={:.2} A ({}) | Core: {}/{} aa",
+                                    bundle.rmsf_audit.mean_rmsf_ang,
+                                    bundle.rmsf_audit.mean_b_factor_ang2,
+                                    bundle.rmsf_audit.max_rmsf_ang,
+                                    bundle.rmsf_audit.most_flexible_residue,
+                                    bundle.rmsf_audit.folding_core_count,
+                                    bundle.rmsf_audit.residue_count
+                                ))
+                                .monospace()
+                                .size(10.5)
+                                .color(Color32::from_rgb(147, 197, 253)),
                             );
                         }
                         ui.add_space(4.0);
@@ -1479,6 +1538,8 @@ fn build_msm_from_live_frames(
     };
     let structural_audit =
         compute_macrostate_structural_audit(&manifest, &topology, &frames, &clustering, &msm);
+    let rmsf_audit =
+        compute_per_residue_rmsf_audit(&manifest, &topology, &frames, &clustering, &msm);
 
     Ok(ComputedMsmBundle {
         source_label: if cold_only && frames.len() < total_raw {
@@ -1494,6 +1555,7 @@ fn build_msm_from_live_frames(
         pmf_grid,
         tpt,
         structural_audit,
+        rmsf_audit,
         vamp2_top3,
         vamp2_all,
         spectral_gap,
@@ -1542,6 +1604,8 @@ fn build_msm_from_redb_vault(
     let (vamp2_top3, vamp2_all, spectral_gap) = compute_vamp2_and_spectral_gap(&msm.eigenvalues);
     let structural_audit =
         compute_macrostate_structural_audit(&manifest, &topo_arc, &frames, &clustering, &msm);
+    let rmsf_audit =
+        compute_per_residue_rmsf_audit(&manifest, &topo_arc, &frames, &clustering, &msm);
 
     Ok(ComputedMsmBundle {
         source_label: format!("Vault {} ({} frames)", vault_dir.display(), frames.len()),
@@ -1553,6 +1617,7 @@ fn build_msm_from_redb_vault(
         pmf_grid,
         tpt,
         structural_audit,
+        rmsf_audit,
         vamp2_top3,
         vamp2_all,
         spectral_gap,
@@ -1640,6 +1705,9 @@ mod tests {
         tab.export_active_structural_audit();
         assert!(tmp.join("structural_audit.json").exists());
         assert!(tmp.join("structural_audit.csv").exists());
+        tab.export_active_rmsf_audit();
+        assert!(tmp.join("rmsf_audit.json").exists());
+        assert!(tmp.join("rmsf_audit.csv").exists());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

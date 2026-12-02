@@ -62,6 +62,7 @@ enum PaletteAction {
     ExportMsmDiagnostics,
     ExportMsmTptFlux,
     ExportMsmStructuralAudit,
+    ExportMsmRmsfAudit,
     ToggleAbout,
 }
 
@@ -178,6 +179,13 @@ const PALETTE_COMMANDS: &[PaletteCommand] = &[
         hotkey: "",
         keywords: "export msm structural audit native contacts q helix sheet coil secondary structure json csv",
         action: PaletteAction::ExportMsmStructuralAudit,
+    },
+    PaletteCommand {
+        label: "Export Per-Residue C-Alpha RMSF, B-Factor & Folding-Core Audit (JSON/CSV)",
+        category: "Export",
+        hotkey: "",
+        keywords: "export msm rmsf flexibility b-factor debye waller folding core q_res residue json csv",
+        action: PaletteAction::ExportMsmRmsfAudit,
     },
     PaletteCommand {
         label: "Toggle About BeoFold Dialog",
@@ -1655,6 +1663,10 @@ impl BeoFoldGuiApp {
             PaletteAction::ExportMsmStructuralAudit => {
                 self.active_tab = WorkspaceTab::MsmFreeEnergyFlux;
                 self.msm_tab.export_active_structural_audit();
+            }
+            PaletteAction::ExportMsmRmsfAudit => {
+                self.active_tab = WorkspaceTab::MsmFreeEnergyFlux;
+                self.msm_tab.export_active_rmsf_audit();
             }
             PaletteAction::ToggleAbout => {
                 self.show_about = !self.show_about;
