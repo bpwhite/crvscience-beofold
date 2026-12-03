@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 pub mod clustering;
+pub mod contacts;
 pub mod diagnostics;
 pub mod landscape;
 pub mod rmsf;
@@ -26,6 +27,11 @@ pub mod transition;
 pub use clustering::{
     cluster_conformations_kmedoids, compute_pairwise_rmsd_matrix, extract_project_frames,
     ConformationalFrame, MicrostateClustering, MsmError,
+};
+pub use contacts::{
+    compute_contact_coupling_audit, export_contact_coupling_audit, format_contact_coupling_csv,
+    format_contact_coupling_json, MsmContactCouplingAudit, ResidueCouplingNode,
+    ResidueCouplingPair,
 };
 pub use diagnostics::{
     compute_msm_diagnostics, compute_vamp2_and_spectral_gap, export_msm_diagnostics,

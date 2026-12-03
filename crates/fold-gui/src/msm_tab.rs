@@ -21,13 +21,14 @@ use egui::{
     Vec2,
 };
 use fold_msm::{
-    cluster_conformations_kmedoids, compute_2d_pmf_grid, compute_macrostate_structural_audit,
-    compute_pairwise_rmsd_matrix, compute_per_residue_rmsf_audit, compute_tpt_flux_analysis,
-    compute_vamp2_and_spectral_gap, estimate_reversible_msm, export_macrostate_structural_audit,
+    cluster_conformations_kmedoids, compute_2d_pmf_grid, compute_contact_coupling_audit,
+    compute_macrostate_structural_audit, compute_pairwise_rmsd_matrix,
+    compute_per_residue_rmsf_audit, compute_tpt_flux_analysis, compute_vamp2_and_spectral_gap,
+    estimate_reversible_msm, export_contact_coupling_audit, export_macrostate_structural_audit,
     export_msm_bundle, export_msm_diagnostics, export_per_residue_rmsf_audit,
     export_tpt_flux_report, extract_pmf_iso_contours, extract_project_frames, ConformationalFrame,
-    MicrostateClustering, MsmRmsfAudit, MsmStructuralAudit, PmfGrid2D, ReversibleMsmModel,
-    TptFluxAnalysis,
+    MicrostateClustering, MsmContactCouplingAudit, MsmRmsfAudit, MsmStructuralAudit, PmfGrid2D,
+    ReversibleMsmModel, TptFluxAnalysis,
 };
 use fold_physics::{compute_ca_rmsd, ProteinTopology};
 use fold_proto::ProjectManifest;
@@ -48,6 +49,7 @@ pub struct ComputedMsmBundle {
     pub tpt: TptFluxAnalysis,
     pub structural_audit: MsmStructuralAudit,
     pub rmsf_audit: MsmRmsfAudit,
+    pub contact_audit: MsmContactCouplingAudit,
     pub vamp2_top3: f64,
     pub vamp2_all: f64,
     pub spectral_gap: f64,
@@ -333,6 +335,37 @@ impl MsmLandscapeTab {
                         audit.max_rmsf_ang,
                         audit.most_flexible_residue,
                         audit.folding_core_count
+                    ));
+                }
+                Err(e) => {
+                    self.status_note = Some(format!("Export error: {}", e));
+                }
+            },
+            Err(msg) => self.status_note = Some(msg),
+        }
+    }
+
+    pub(crate) fn export_active_contact_coupling(&mut self) {
+        let Some(ref bundle) = self.active_bundle else {
+            self.status_note = Some(
+                "No active MSM computed yet. Run 'Compute MSM from Live Studio' first.".to_string(),
+            );
+            return;
+        };
+        match non_empty_trimmed_path(&self.export_bundle_dir) {
+            Ok(out) => match export_contact_coupling_audit(
+                &out,
+                &bundle.manifest,
+                &bundle.topology,
+                &bundle.frames,
+            ) {
+                Ok((_, _, audit)) => {
+                    self.status_note = Some(format!(
+                        "Exported Contact Order & DCCM JSON/CSV to {} (RCO={:.3}, |DCCM|={:.3}, hub={})",
+                        out.display(),
+                        audit.relative_contact_order,
+                        audit.mean_abs_nonlocal_dccm,
+                        audit.top_allosteric_hub
                     ));
                 }
                 Err(e) => {
@@ -748,6 +781,15 @@ impl MsmLandscapeTab {
                             {
                                 self.export_active_rmsf_audit();
                             }
+                            if ui
+                                .button("Export Contacts")
+                                .on_hover_text(
+                                    "Export Plaxco Relative Contact Order (RCO), contact probabilities, and DCCM allosteric coupling audit as JSON & CSV.",
+                                )
+                                .clicked()
+                            {
+                                self.export_active_contact_coupling();
+                            }
                         });
                     }
 
@@ -926,6 +968,19 @@ impl MsmLandscapeTab {
                                 .monospace()
                                 .size(10.5)
                                 .color(Color32::from_rgb(147, 197, 253)),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "RCO={:.3} (ACO={:.2}) | Native P={:.2} | |DCCM|={:.3} | Hub: {}",
+                                    bundle.contact_audit.relative_contact_order,
+                                    bundle.contact_audit.absolute_contact_order,
+                                    bundle.contact_audit.mean_native_contact_prob,
+                                    bundle.contact_audit.mean_abs_nonlocal_dccm,
+                                    bundle.contact_audit.top_allosteric_hub
+                                ))
+                                .monospace()
+                                .size(10.5)
+                                .color(Color32::from_rgb(253, 186, 116)),
                             );
                         }
                         ui.add_space(4.0);
@@ -1540,6 +1595,7 @@ fn build_msm_from_live_frames(
         compute_macrostate_structural_audit(&manifest, &topology, &frames, &clustering, &msm);
     let rmsf_audit =
         compute_per_residue_rmsf_audit(&manifest, &topology, &frames, &clustering, &msm);
+    let contact_audit = compute_contact_coupling_audit(&manifest, &topology, &frames);
 
     Ok(ComputedMsmBundle {
         source_label: if cold_only && frames.len() < total_raw {
@@ -1556,6 +1612,7 @@ fn build_msm_from_live_frames(
         tpt,
         structural_audit,
         rmsf_audit,
+        contact_audit,
         vamp2_top3,
         vamp2_all,
         spectral_gap,
@@ -1606,6 +1663,7 @@ fn build_msm_from_redb_vault(
         compute_macrostate_structural_audit(&manifest, &topo_arc, &frames, &clustering, &msm);
     let rmsf_audit =
         compute_per_residue_rmsf_audit(&manifest, &topo_arc, &frames, &clustering, &msm);
+    let contact_audit = compute_contact_coupling_audit(&manifest, &topo_arc, &frames);
 
     Ok(ComputedMsmBundle {
         source_label: format!("Vault {} ({} frames)", vault_dir.display(), frames.len()),
@@ -1618,6 +1676,7 @@ fn build_msm_from_redb_vault(
         tpt,
         structural_audit,
         rmsf_audit,
+        contact_audit,
         vamp2_top3,
         vamp2_all,
         spectral_gap,
@@ -1708,6 +1767,9 @@ mod tests {
         tab.export_active_rmsf_audit();
         assert!(tmp.join("rmsf_audit.json").exists());
         assert!(tmp.join("rmsf_audit.csv").exists());
+        tab.export_active_contact_coupling();
+        assert!(tmp.join("contact_coupling.json").exists());
+        assert!(tmp.join("contact_coupling.csv").exists());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

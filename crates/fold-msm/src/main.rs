@@ -18,9 +18,9 @@
 use clap::{Parser, Subcommand};
 use fold_msm::{
     cluster_conformations_kmedoids, compute_pairwise_rmsd_matrix, compute_vamp2_and_spectral_gap,
-    estimate_reversible_msm, export_macrostate_structural_audit, export_msm_bundle,
-    export_msm_diagnostics, export_per_residue_rmsf_audit, export_tpt_flux_report,
-    extract_project_frames,
+    estimate_reversible_msm, export_contact_coupling_audit, export_macrostate_structural_audit,
+    export_msm_bundle, export_msm_diagnostics, export_per_residue_rmsf_audit,
+    export_tpt_flux_report, extract_project_frames,
 };
 use fold_physics::{
     initialize_clone_checkpoint, minimize_steric_clashes, run_generation_chunk, ChaCha8Rng,
@@ -242,6 +242,8 @@ fn run_analysis_pipeline(
         export_macrostate_structural_audit(out_dir, &manifest, &topology, &frames, &clustering, &msm)?;
     let (rmsf_json, rmsf_csv, rmsf_audit) =
         export_per_residue_rmsf_audit(out_dir, &manifest, &topology, &frames, &clustering, &msm)?;
+    let (contacts_json, contacts_csv, contacts_audit) =
+        export_contact_coupling_audit(out_dir, &manifest, &topology, &frames)?;
     let (vamp2_top3, vamp2_all, spectral_gap) = compute_vamp2_and_spectral_gap(&msm.eigenvalues);
     println!("-------------------------------------------------------------------------");
     println!(" Exported MSM Landscape & Structural Bundle:");
@@ -286,6 +288,15 @@ fn run_analysis_pipeline(
         rmsf_audit.folding_core_count
     );
     println!("   RMSF Audit CSV   : {}", rmsf_csv.display());
+    println!(
+        "   Contact/DCCM JSON: {} (RCO={:.3}, ACO={:.2}, |DCCM|={:.3}, hub={})",
+        contacts_json.display(),
+        contacts_audit.relative_contact_order,
+        contacts_audit.absolute_contact_order,
+        contacts_audit.mean_abs_nonlocal_dccm,
+        contacts_audit.top_allosteric_hub
+    );
+    println!("   Contact/DCCM CSV : {}", contacts_csv.display());
     for pdb in &exported.macrostate_pdb_paths {
         println!("   Macrostate PDB   : {}", pdb.display());
     }
