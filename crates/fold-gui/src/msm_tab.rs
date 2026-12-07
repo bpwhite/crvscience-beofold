@@ -22,13 +22,14 @@ use egui::{
 };
 use fold_msm::{
     cluster_conformations_kmedoids, compute_2d_pmf_grid, compute_contact_coupling_audit,
-    compute_macrostate_structural_audit, compute_pairwise_rmsd_matrix,
-    compute_per_residue_rmsf_audit, compute_tpt_flux_analysis, compute_vamp2_and_spectral_gap,
-    estimate_reversible_msm, export_contact_coupling_audit, export_macrostate_structural_audit,
-    export_msm_bundle, export_msm_diagnostics, export_per_residue_rmsf_audit,
-    export_tpt_flux_report, extract_pmf_iso_contours, extract_project_frames, ConformationalFrame,
-    MicrostateClustering, MsmContactCouplingAudit, MsmRmsfAudit, MsmStructuralAudit, PmfGrid2D,
-    ReversibleMsmModel, TptFluxAnalysis,
+    compute_essential_dynamics_audit, compute_macrostate_structural_audit,
+    compute_pairwise_rmsd_matrix, compute_per_residue_rmsf_audit, compute_tpt_flux_analysis,
+    compute_vamp2_and_spectral_gap, estimate_reversible_msm, export_contact_coupling_audit,
+    export_essential_dynamics_audit, export_macrostate_structural_audit, export_msm_bundle,
+    export_msm_diagnostics, export_per_residue_rmsf_audit, export_tpt_flux_report,
+    extract_pmf_iso_contours, extract_project_frames, ConformationalFrame, MicrostateClustering,
+    MsmContactCouplingAudit, MsmEssentialDynamicsAudit, MsmRmsfAudit, MsmStructuralAudit,
+    PmfGrid2D, ReversibleMsmModel, TptFluxAnalysis,
 };
 use fold_physics::{compute_ca_rmsd, ProteinTopology};
 use fold_proto::ProjectManifest;
@@ -50,6 +51,7 @@ pub struct ComputedMsmBundle {
     pub structural_audit: MsmStructuralAudit,
     pub rmsf_audit: MsmRmsfAudit,
     pub contact_audit: MsmContactCouplingAudit,
+    pub pca_audit: MsmEssentialDynamicsAudit,
     pub vamp2_top3: f64,
     pub vamp2_all: f64,
     pub spectral_gap: f64,
@@ -366,6 +368,40 @@ impl MsmLandscapeTab {
                         audit.relative_contact_order,
                         audit.mean_abs_nonlocal_dccm,
                         audit.top_allosteric_hub
+                    ));
+                }
+                Err(e) => {
+                    self.status_note = Some(format!("Export error: {}", e));
+                }
+            },
+            Err(msg) => self.status_note = Some(msg),
+        }
+    }
+
+    pub(crate) fn export_active_essential_dynamics(&mut self) {
+        let Some(ref bundle) = self.active_bundle else {
+            self.status_note = Some(
+                "No active MSM computed yet. Run 'Compute MSM from Live Studio' first.".to_string(),
+            );
+            return;
+        };
+        match non_empty_trimmed_path(&self.export_bundle_dir) {
+            Ok(out) => match export_essential_dynamics_audit(
+                &out,
+                &bundle.manifest,
+                &bundle.topology,
+                &bundle.frames,
+                &bundle.clustering,
+                &bundle.msm,
+            ) {
+                Ok((_, _, audit)) => {
+                    self.status_note = Some(format!(
+                        "Exported Essential Dynamics PCA JSON/CSV to {} (PC1={:.1}%, c1={:.3}, S_qh={:.1} J/mol*K [{}])",
+                        out.display(),
+                        audit.pc1_variance_fraction * 100.0,
+                        audit.pc1_cosine_content,
+                        audit.schlitter_entropy_j_mol_k,
+                        audit.convergence_verdict
                     ));
                 }
                 Err(e) => {
@@ -790,6 +826,15 @@ impl MsmLandscapeTab {
                             {
                                 self.export_active_contact_coupling();
                             }
+                            if ui
+                                .button("Export PCA/ED")
+                                .on_hover_text(
+                                    "Export Cartesian C-alpha Essential Dynamics (PCA), Hess cosine content, collectivity kappa, and Schlitter quasiharmonic entropy as JSON & CSV.",
+                                )
+                                .clicked()
+                            {
+                                self.export_active_essential_dynamics();
+                            }
                         });
                     }
 
@@ -981,6 +1026,20 @@ impl MsmLandscapeTab {
                                 .monospace()
                                 .size(10.5)
                                 .color(Color32::from_rgb(253, 186, 116)),
+                            );
+                            ui.label(
+                                RichText::new(format!(
+                                    "PCA: PC1={:.1}% (Top3={:.1}%) | Hess c1={:.2} | k={:.2} | S_qh={:.1} J/mol*K ({})",
+                                    bundle.pca_audit.pc1_variance_fraction * 100.0,
+                                    bundle.pca_audit.top3_variance_fraction * 100.0,
+                                    bundle.pca_audit.pc1_cosine_content,
+                                    bundle.pca_audit.mean_top3_collectivity,
+                                    bundle.pca_audit.schlitter_entropy_j_mol_k,
+                                    bundle.pca_audit.convergence_verdict
+                                ))
+                                .monospace()
+                                .size(10.5)
+                                .color(Color32::from_rgb(196, 181, 253)),
                             );
                         }
                         ui.add_space(4.0);
@@ -1596,6 +1655,8 @@ fn build_msm_from_live_frames(
     let rmsf_audit =
         compute_per_residue_rmsf_audit(&manifest, &topology, &frames, &clustering, &msm);
     let contact_audit = compute_contact_coupling_audit(&manifest, &topology, &frames);
+    let pca_audit =
+        compute_essential_dynamics_audit(&manifest, &topology, &frames, &clustering, &msm);
 
     Ok(ComputedMsmBundle {
         source_label: if cold_only && frames.len() < total_raw {
@@ -1613,6 +1674,7 @@ fn build_msm_from_live_frames(
         structural_audit,
         rmsf_audit,
         contact_audit,
+        pca_audit,
         vamp2_top3,
         vamp2_all,
         spectral_gap,
@@ -1664,6 +1726,8 @@ fn build_msm_from_redb_vault(
     let rmsf_audit =
         compute_per_residue_rmsf_audit(&manifest, &topo_arc, &frames, &clustering, &msm);
     let contact_audit = compute_contact_coupling_audit(&manifest, &topo_arc, &frames);
+    let pca_audit =
+        compute_essential_dynamics_audit(&manifest, &topo_arc, &frames, &clustering, &msm);
 
     Ok(ComputedMsmBundle {
         source_label: format!("Vault {} ({} frames)", vault_dir.display(), frames.len()),
@@ -1677,6 +1741,7 @@ fn build_msm_from_redb_vault(
         structural_audit,
         rmsf_audit,
         contact_audit,
+        pca_audit,
         vamp2_top3,
         vamp2_all,
         spectral_gap,
@@ -1770,6 +1835,9 @@ mod tests {
         tab.export_active_contact_coupling();
         assert!(tmp.join("contact_coupling.json").exists());
         assert!(tmp.join("contact_coupling.csv").exists());
+        tab.export_active_essential_dynamics();
+        assert!(tmp.join("essential_dynamics.json").exists());
+        assert!(tmp.join("essential_dynamics.csv").exists());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

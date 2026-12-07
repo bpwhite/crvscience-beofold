@@ -19,6 +19,7 @@ pub mod clustering;
 pub mod contacts;
 pub mod diagnostics;
 pub mod landscape;
+pub mod pca;
 pub mod rmsf;
 pub mod structural;
 pub mod tpt;
@@ -41,6 +42,12 @@ pub use diagnostics::{
 pub use landscape::{
     compute_2d_pmf_grid, export_msm_bundle, extract_pmf_iso_contours, ExportedMsmArtifacts,
     PmfContourLevel, PmfGrid2D,
+};
+pub use pca::{
+    compute_essential_dynamics_audit, compute_hess_cosine_content, compute_mode_collectivity,
+    compute_schlitter_entropy_j_mol_k, export_essential_dynamics_audit,
+    format_essential_dynamics_csv, format_essential_dynamics_json, MacrostatePcProjection,
+    MsmEssentialDynamicsAudit, PrincipalModeSummary,
 };
 pub use rmsf::{
     compute_per_residue_rmsf_audit, export_per_residue_rmsf_audit, format_rmsf_audit_csv,

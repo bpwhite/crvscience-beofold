@@ -18,9 +18,9 @@
 use clap::{Parser, Subcommand};
 use fold_msm::{
     cluster_conformations_kmedoids, compute_pairwise_rmsd_matrix, compute_vamp2_and_spectral_gap,
-    estimate_reversible_msm, export_contact_coupling_audit, export_macrostate_structural_audit,
-    export_msm_bundle, export_msm_diagnostics, export_per_residue_rmsf_audit,
-    export_tpt_flux_report, extract_project_frames,
+    estimate_reversible_msm, export_contact_coupling_audit, export_essential_dynamics_audit,
+    export_macrostate_structural_audit, export_msm_bundle, export_msm_diagnostics,
+    export_per_residue_rmsf_audit, export_tpt_flux_report, extract_project_frames,
 };
 use fold_physics::{
     initialize_clone_checkpoint, minimize_steric_clashes, run_generation_chunk, ChaCha8Rng,
@@ -244,6 +244,8 @@ fn run_analysis_pipeline(
         export_per_residue_rmsf_audit(out_dir, &manifest, &topology, &frames, &clustering, &msm)?;
     let (contacts_json, contacts_csv, contacts_audit) =
         export_contact_coupling_audit(out_dir, &manifest, &topology, &frames)?;
+    let (pca_json, pca_csv, pca_audit) =
+        export_essential_dynamics_audit(out_dir, &manifest, &topology, &frames, &clustering, &msm)?;
     let (vamp2_top3, vamp2_all, spectral_gap) = compute_vamp2_and_spectral_gap(&msm.eigenvalues);
     println!("-------------------------------------------------------------------------");
     println!(" Exported MSM Landscape & Structural Bundle:");
@@ -297,6 +299,16 @@ fn run_analysis_pipeline(
         contacts_audit.top_allosteric_hub
     );
     println!("   Contact/DCCM CSV : {}", contacts_csv.display());
+    println!(
+        "   PCA / ED JSON    : {} (PC1={:.1}%, Top3={:.1}%, c1={:.3}, S_qh={:.1} J/mol*K [{}])",
+        pca_json.display(),
+        pca_audit.pc1_variance_fraction * 100.0,
+        pca_audit.top3_variance_fraction * 100.0,
+        pca_audit.pc1_cosine_content,
+        pca_audit.schlitter_entropy_j_mol_k,
+        pca_audit.convergence_verdict
+    );
+    println!("   PCA / ED CSV     : {}", pca_csv.display());
     for pdb in &exported.macrostate_pdb_paths {
         println!("   Macrostate PDB   : {}", pdb.display());
     }

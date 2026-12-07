@@ -64,6 +64,7 @@ enum PaletteAction {
     ExportMsmStructuralAudit,
     ExportMsmRmsfAudit,
     ExportMsmContactCoupling,
+    ExportMsmEssentialDynamics,
     ToggleAbout,
 }
 
@@ -194,6 +195,13 @@ const PALETTE_COMMANDS: &[PaletteCommand] = &[
         hotkey: "",
         keywords: "export msm contact order rco aco dccm cross correlation allosteric hub native json csv",
         action: PaletteAction::ExportMsmContactCoupling,
+    },
+    PaletteCommand {
+        label: "Export Essential Dynamics (PCA, Hess c1, Schlitter Entropy) (JSON/CSV)",
+        category: "MSM",
+        hotkey: "",
+        keywords: "export msm pca essential dynamics hess cosine content collectivity kappa schlitter entropy json csv",
+        action: PaletteAction::ExportMsmEssentialDynamics,
     },
     PaletteCommand {
         label: "Toggle About BeoFold Dialog",
@@ -1679,6 +1687,10 @@ impl BeoFoldGuiApp {
             PaletteAction::ExportMsmContactCoupling => {
                 self.active_tab = WorkspaceTab::MsmFreeEnergyFlux;
                 self.msm_tab.export_active_contact_coupling();
+            }
+            PaletteAction::ExportMsmEssentialDynamics => {
+                self.active_tab = WorkspaceTab::MsmFreeEnergyFlux;
+                self.msm_tab.export_active_essential_dynamics();
             }
             PaletteAction::ToggleAbout => {
                 self.show_about = !self.show_about;
